@@ -80,13 +80,16 @@ class Receiver(
         output.flush()
     }
 
+    private fun moviesAlt(rel: String): String =
+        if (rel.startsWith("Pictures/")) "Movies/" + rel.removePrefix("Pictures/") else rel
+
     private fun alreadyHave(rel: String, name: String, size: Long): Boolean {
         val c = ctx.contentResolver.query(
             MediaStore.Files.getContentUri("external"),
             arrayOf(MediaStore.MediaColumns._ID),
-            "${MediaStore.MediaColumns.RELATIVE_PATH}=? AND " +
+            "(${MediaStore.MediaColumns.RELATIVE_PATH}=? OR ${MediaStore.MediaColumns.RELATIVE_PATH}=?) AND " +
                 "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.SIZE}=?",
-            arrayOf(rel, name, size.toString()),
+            arrayOf(rel, moviesAlt(rel), name, size.toString()),
             null
         )
         return c?.use { it.count > 0 } ?: false
@@ -110,7 +113,14 @@ class Receiver(
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val resolver = ctx.contentResolver
-        val uri = resolver.insert(collection, values) ?: throw java.io.IOException("insert failed")
+        // Some Android versions refuse videos in Pictures/; fall back to Movies/CardFight/.
+        val inserted = try {
+            resolver.insert(collection, values)
+        } catch (e: IllegalArgumentException) {
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH, moviesAlt(rel))
+            resolver.insert(collection, values)
+        }
+        val uri = inserted ?: throw java.io.IOException("insert failed")
         try {
             resolver.openOutputStream(uri)!!.use { out ->
                 var left = size

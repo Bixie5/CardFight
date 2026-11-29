@@ -16,11 +16,13 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
 
+/** rel = folder the file will get on the target phone. */
 private class Item(val id: Long, val rel: String, val name: String, val size: Long, val taken: Long)
 
 /**
- * Looks for a Wi-Fi network (the hotspot) and pushes DCIM to its gateway,
- * which is the phone hosting the hotspot. Returns true when a full pass completed.
+ * Looks for a Wi-Fi network (the hotspot) and pushes DCIM, then WhatsApp Images,
+ * to its gateway, which is the phone hosting the hotspot.
+ * Returns true when a full pass completed.
  */
 class Sender(
     private val ctx: Context,
@@ -29,7 +31,7 @@ class Sender(
 ) {
     fun tryOnce(): Boolean {
         val (network, gateway) = findHotspotGateway() ?: return false
-        val items = listDcim()
+        val items = listDcim() + listWhatsAppImages()           // DCIM first, then WhatsApp Images
         val socket = network.socketFactory.createSocket()
         open.add(socket)
         try {
@@ -87,7 +89,35 @@ class Sender(
         return null
     }
 
-    private fun listDcim(): List<Item> {
+    private fun listDcim(): List<Item> = query(
+        "(${MediaStore.Files.FileColumns.MEDIA_TYPE}=? OR ${MediaStore.Files.FileColumns.MEDIA_TYPE}=?) " +
+            "AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
+        arrayOf(
+            MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
+            MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString(),
+            "DCIM/%"
+        )
+    ) { "Pictures/CardFight/" + it.removePrefix("DCIM/") }
+
+    /** DCIM/Camera/x.jpg lands as Pictures/CardFight/Camera/x.jpg (subfolders kept). */
+    /**
+     * Source: Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/ (Sent/ etc. included).
+     * Android won't let the target write back into WhatsApp's folder, so the copies go into
+     * their own new folder, Pictures/CardFight/ (subfolders kept), and show up in the gallery.
+     */
+    private fun listWhatsAppImages(): List<Item> = query(
+        "${MediaStore.Files.FileColumns.MEDIA_TYPE}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
+        arrayOf(
+            MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
+            "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/%"
+        )
+    ) { rel ->
+        val key = "WhatsApp Images/"
+        val i = rel.indexOf(key)
+        if (i < 0) null else "Pictures/CardFight/" + rel.substring(i + key.length)
+    }
+
+    private fun query(selection: String, args: Array<String>, mapRel: (String) -> String?): List<Item> {
         val list = ArrayList<Item>()
         val c = ctx.contentResolver.query(
             MediaStore.Files.getContentUri("external"),
@@ -99,13 +129,8 @@ class Sender(
                 MediaStore.MediaColumns.DATE_TAKEN,
                 MediaStore.MediaColumns.DATE_MODIFIED
             ),
-            "(${MediaStore.Files.FileColumns.MEDIA_TYPE}=? OR ${MediaStore.Files.FileColumns.MEDIA_TYPE}=?) " +
-                "AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
-            arrayOf(
-                MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
-                MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString(),
-                "DCIM/%"
-            ),
+            selection,
+            args,
             "${MediaStore.MediaColumns.DATE_MODIFIED} ASC"
         ) ?: return list
         c.use {
@@ -114,7 +139,8 @@ class Sender(
                 if (size <= 0) continue
                 var taken = it.getLong(4)
                 if (taken <= 0) taken = it.getLong(5) * 1000
-                list.add(Item(it.getLong(0), it.getString(2) ?: continue, it.getString(1) ?: continue, size, taken))
+                val rel = mapRel(it.getString(2) ?: continue) ?: continue
+                list.add(Item(it.getLong(0), rel, it.getString(1) ?: continue, size, taken))
             }
         }
         return list
