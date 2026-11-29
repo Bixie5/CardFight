@@ -39,6 +39,8 @@ class Sender(
             val inp = DataInputStream(BufferedInputStream(socket.getInputStream()))
             val buf = ByteArray(256 * 1024)
             val base = MediaStore.Files.getContentUri("external")
+            out.writeLong(items.sumOf { it.size })     // lets the target show progress
+            out.flush()
 
             for (item in items) {
                 if (!running()) return false

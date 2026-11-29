@@ -52,15 +52,20 @@ class Receiver(
         val input = DataInputStream(BufferedInputStream(s.getInputStream(), 256 * 1024))
         val output = DataOutputStream(BufferedOutputStream(s.getOutputStream()))
         val buf = ByteArray(256 * 1024)
+        TransferStatus.reset(input.readLong())
 
         while (running()) {
             val rel = input.readUTF()
-            if (rel.isEmpty()) break               // end-of-list marker
+            if (rel.isEmpty()) {                   // end-of-list marker
+                TransferStatus.complete = true
+                break
+            }
             val name = input.readUTF()
             val size = input.readLong()
             val taken = input.readLong()
 
             if (alreadyHave(rel, name, size)) {
+                TransferStatus.done += size
                 output.writeByte(0)                 // skip
                 output.flush()
                 continue
@@ -114,6 +119,7 @@ class Receiver(
                     if (n < 0) throw java.io.EOFException()
                     out.write(buf, 0, n)
                     left -= n
+                    TransferStatus.done += n
                 }
             }
             val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }

@@ -3,7 +3,13 @@ package com.dcimdrop
 import android.app.Activity
 import android.graphics.Color
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
@@ -13,7 +19,8 @@ import android.widget.TextView
 private enum class Phase { CONNECTING, CHOOSING, LOCKED, REVEALED, OVER }
 
 /**
- * Two-phone card duel. Player 0 = hotspot host, player 1 = the joined phone.
+ * Two-phone card duel, drawn like a child's crayon picture.
+ * Player 0 = hotspot host, player 1 = the joined phone.
  * Both phones run the same rules; only the chosen card/level is sent over the wire,
  * and the host's choice is only sent once both players have locked in.
  */
@@ -29,6 +36,7 @@ class GameActivity : Activity() {
     private var lastReveal = ""
     private val pending = HashMap<Int, Choice>()
     private lateinit var net: GameNet
+    private var d = 1f
 
     private lateinit var status: TextView
     private lateinit var oppInfo: TextView
@@ -37,11 +45,24 @@ class GameActivity : Activity() {
     private lateinit var action: Button
     private val cardButtons = Array(3) { arrayOfNulls<Button>(3) }
 
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var barTrack: LinearLayout
+    private lateinit var barFill: View
+    private lateinit var caption: TextView
+    private val poll = object : Runnable {
+        override fun run() {
+            refreshTransfer()
+            handler.postDelayed(this, 500)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        d = resources.displayMetrics.density
         buildUi()
         updateUi()
+        handler.post(poll)
 
         net = GameNet(
             this,
@@ -52,83 +73,165 @@ class GameActivity : Activity() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(poll)
         net.close()
         super.onDestroy()
     }
 
     // ---------- UI ----------
 
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun dp(v: Int) = (v * d).toInt()
+
+    private fun styled(tv: TextView, size: Float, color: Int = Crayon.INK): TextView {
+        tv.textSize = size
+        tv.typeface = Crayon.font
+        tv.setTextColor(color)
+        return tv
+    }
 
     private fun buildUi() {
         val match = ViewGroup.LayoutParams.MATCH_PARENT
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(28), dp(16), dp(16))
+            setPadding(dp(14), dp(26), dp(14), dp(14))
+            background = PaperDrawable(d)
         }
-        status = TextView(this).apply { textSize = 16f; gravity = Gravity.CENTER }
-        oppInfo = TextView(this).apply { textSize = 22f; gravity = Gravity.CENTER }
-        center = TextView(this).apply { textSize = 20f; gravity = Gravity.CENTER }
-        myInfo = TextView(this).apply { textSize = 22f; gravity = Gravity.CENTER }
 
-        root.addView(status, LinearLayout.LayoutParams(match, wrap))
-        root.addView(oppInfo, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(12) })
-        root.addView(center, LinearLayout.LayoutParams(match, 0, 1f))
-        root.addView(myInfo, LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dp(8) })
+        // thin transfer bar (target phone only)
+        barTrack = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            weightSum = 1000f
+            setBackgroundColor(0x22888888)
+            visibility = View.GONE
+        }
+        barFill = View(this)
+        barTrack.addView(barFill, LinearLayout.LayoutParams(0, match, 0f))
+        caption = styled(TextView(this), 11f, 0xFF888888.toInt()).apply { gravity = Gravity.CENTER }
+        root.addView(barTrack, LinearLayout.LayoutParams(match, dp(3)))
+        root.addView(caption, LinearLayout.LayoutParams(match, wrap))
+
+        status = styled(TextView(this), 18f).apply { gravity = Gravity.CENTER }
+        root.addView(status, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(2) })
+
+        oppInfo = styled(TextView(this), 19f).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = CrayonDrawable(d, Crayon.PINK, seed = 11L)
+            rotation = -1f
+        }
+        root.addView(oppInfo, LinearLayout.LayoutParams(match, wrap).apply {
+            topMargin = dp(8); marginStart = dp(6); marginEnd = dp(6)
+        })
+
+        center = styled(TextView(this), 20f).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setLineSpacing(0f, 1.1f)
+            background = CrayonDrawable(d, Crayon.WHITE, seed = 21L, hatch = false, radiusDp = 20f)
+            rotation = 0.8f
+        }
+        root.addView(center, LinearLayout.LayoutParams(match, 0, 1f).apply {
+            topMargin = dp(10); bottomMargin = dp(10); marginStart = dp(4); marginEnd = dp(4)
+        })
+
+        myInfo = styled(TextView(this), 19f).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = CrayonDrawable(d, Crayon.MINT, seed = 31L)
+            rotation = 1f
+        }
+        root.addView(myInfo, LinearLayout.LayoutParams(match, wrap).apply {
+            bottomMargin = dp(8); marginStart = dp(6); marginEnd = dp(6)
+        })
 
         for (card in Card.values()) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            row.addView(TextView(this).apply {
-                text = card.label
-                textSize = 16f
-                gravity = Gravity.CENTER_VERTICAL
-            }, LinearLayout.LayoutParams(dp(80), dp(56)))
+            row.addView(
+                styled(TextView(this), 20f, Crayon.shade(Crayon.cardColor(card), 0.75f)).apply {
+                    text = card.label
+                    gravity = Gravity.CENTER_VERTICAL
+                },
+                LinearLayout.LayoutParams(dp(82), dp(58))
+            )
             for (lvl in 1..3) {
                 val b = Button(this).apply {
                     text = lvl.toString()
-                    textSize = 20f
+                    textSize = 26f
+                    typeface = Crayon.font
+                    isAllCaps = false
+                    setTextColor(Crayon.INK)
+                    stateListAnimator = null
+                    rotation = (((card.ordinal * 3 + lvl) % 3) - 1) * 1.4f
                     setOnClickListener { select(Choice(card, lvl)) }
                 }
                 cardButtons[card.ordinal][lvl - 1] = b
-                row.addView(b, LinearLayout.LayoutParams(0, dp(56), 1f).apply {
-                    setMargins(dp(4), dp(4), dp(4), dp(4))
+                row.addView(b, LinearLayout.LayoutParams(0, dp(58), 1f).apply {
+                    setMargins(dp(3), dp(2), dp(3), dp(2))
                 })
             }
             root.addView(row, LinearLayout.LayoutParams(match, wrap))
         }
 
         action = Button(this).apply {
-            textSize = 18f
+            textSize = 26f
+            typeface = Crayon.font
+            isAllCaps = false
+            setTextColor(Crayon.INK)
+            stateListAnimator = null
+            rotation = -1f
             setOnClickListener { onAction() }
         }
-        root.addView(action, LinearLayout.LayoutParams(match, dp(60)).apply { topMargin = dp(8) })
+        root.addView(action, LinearLayout.LayoutParams(match, dp(66)).apply {
+            topMargin = dp(8); marginStart = dp(18); marginEnd = dp(18)
+        })
         setContentView(root)
     }
 
-    private fun info(i: Int): String {
+    private fun hearts(hp: Int): SpannableStringBuilder {
+        val sb = SpannableStringBuilder()
+        for (i in 1..MAX_HP) {
+            val start = sb.length
+            sb.append("♥")
+            sb.setSpan(
+                ForegroundColorSpan(if (i <= hp) 0xFFE53935.toInt() else 0x33000000),
+                start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+        return sb
+    }
+
+    private fun info(name: String, i: Int): SpannableStringBuilder {
         val p = game.players[i]
-        return "HP ${p.hp}/$MAX_HP" + if (p.bonus > 0) "   (next attack +${p.bonus})" else ""
+        val sb = SpannableStringBuilder("$name\n")
+        sb.append(hearts(p.hp))
+        sb.append("  ${maxOf(p.hp, 0)}/$MAX_HP")
+        if (p.bonus > 0) sb.append("\nnext attack +${p.bonus}!")
+        return sb
     }
 
     private fun updateUi() {
         status.text = when (phase) {
             Phase.CONNECTING -> "Waiting for the other phone..."
             Phase.CHOOSING -> "Turn $turn: pick a card and level"
-            Phase.LOCKED -> "Locked in. Waiting for opponent..."
+            Phase.LOCKED -> "Locked in! Waiting for opponent..."
             Phase.REVEALED -> "Round result"
             Phase.OVER -> "Game over"
         }
         val live = phase != Phase.CONNECTING
-        oppInfo.text = if (live) "Opponent: ${info(1 - me)}" else ""
-        myInfo.text = if (live) "You: ${info(me)}" else ""
+        oppInfo.visibility = if (live) View.VISIBLE else View.INVISIBLE
+        myInfo.visibility = if (live) View.VISIBLE else View.INVISIBLE
+        if (live) {
+            oppInfo.text = info("Opponent", 1 - me)
+            myInfo.text = info("You", me)
+        }
 
         val shown = if (phase == Phase.LOCKED) locked else selected
         center.text = when (phase) {
-            Phase.CHOOSING -> shown?.let { "Selected: ${it.card.label} ${it.level}" } ?: ""
-            Phase.LOCKED -> shown?.let { "Locked: ${it.card.label} ${it.level}" } ?: ""
+            Phase.CONNECTING -> "Both phones: join the hotspot\nand open CardFight"
+            Phase.CHOOSING -> shown?.let { "Selected:\n${it.card.label} ${it.level}" } ?: "Pick your move!"
+            Phase.LOCKED -> shown?.let { "Locked:\n${it.card.label} ${it.level}" } ?: ""
             Phase.REVEALED, Phase.OVER -> lastReveal
-            else -> ""
         }
 
         for (card in Card.values()) for (lvl in 1..3) {
@@ -136,27 +239,51 @@ class GameActivity : Activity() {
             val used = live && game.players[me].isUsed(card, lvl)
             val isShown = shown?.card == card && shown.level == lvl
             b.isEnabled = phase == Phase.CHOOSING && !used
-            b.alpha = if (used) 0.25f else 1f
-            b.setBackgroundColor(if (isShown) 0xFF3F51B5.toInt() else 0xFFDDDDDD.toInt())
-            b.setTextColor(if (isShown) Color.WHITE else Color.BLACK)
+            b.alpha = if (used) 0.3f else 1f
+            b.background = CrayonDrawable(
+                d,
+                if (isShown) Crayon.YELLOW else Crayon.cardColor(card),
+                seed = (card.ordinal * 7 + lvl).toLong(),
+                thickDp = if (isShown) 4.5f else 3f,
+                hatch = !used
+            )
         }
 
-        when (phase) {
-            Phase.CONNECTING -> action.visibility = android.view.View.INVISIBLE
-            else -> {
-                action.visibility = android.view.View.VISIBLE
-                action.text = when (phase) {
-                    Phase.CHOOSING -> "LOCK IN"
-                    Phase.LOCKED -> "WAITING..."
-                    Phase.REVEALED -> "NEXT TURN"
-                    else -> "NEW GAME"
-                }
-                action.isEnabled = when (phase) {
-                    Phase.CHOOSING -> selected != null
-                    Phase.LOCKED -> false
-                    else -> true
-                }
+        if (phase == Phase.CONNECTING) {
+            action.visibility = View.INVISIBLE
+        } else {
+            action.visibility = View.VISIBLE
+            val (label, color) = when (phase) {
+                Phase.CHOOSING -> "LOCK IN!" to Crayon.ORANGE
+                Phase.LOCKED -> "Waiting..." to Crayon.GREY
+                Phase.REVEALED -> "NEXT TURN" to Crayon.BLUE
+                else -> "NEW GAME" to Crayon.GREEN
             }
+            action.text = label
+            action.isEnabled = when (phase) {
+                Phase.CHOOSING -> selected != null
+                Phase.LOCKED -> false
+                else -> true
+            }
+            action.alpha = if (action.isEnabled) 1f else 0.5f
+            action.background = CrayonDrawable(d, color, seed = 41L, thickDp = 4f, radiusDp = 20f)
+        }
+    }
+
+    /** Subtle progress for the target phone only; the sender never sets TransferStatus. */
+    private fun refreshTransfer() {
+        val s = TransferStatus
+        if (!s.active) return
+        val frac = if (s.total <= 0L) 1f else (s.done.toFloat() / s.total).coerceIn(0f, 1f)
+        barTrack.visibility = View.VISIBLE
+        (barFill.layoutParams as LinearLayout.LayoutParams).weight = frac * 1000f
+        barFill.requestLayout()
+        if (s.complete) {
+            barFill.setBackgroundColor(0xFF4CAF50.toInt())
+            caption.text = "Transfer complete"
+        } else {
+            barFill.setBackgroundColor(0xFF9E9E9E.toInt())
+            caption.text = "Receiving ${(frac * 100).toInt()}%"
         }
     }
 
