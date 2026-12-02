@@ -13,6 +13,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -46,9 +47,7 @@ class GameActivity : Activity() {
     private val cardButtons = Array(3) { arrayOfNulls<Button>(3) }
 
     private val handler = Handler(Looper.getMainLooper())
-    private lateinit var barTrack: LinearLayout
-    private lateinit var barFill: View
-    private lateinit var caption: TextView
+    private lateinit var ring: TransferRing
     private val poll = object : Runnable {
         override fun run() {
             refreshTransfer()
@@ -97,19 +96,6 @@ class GameActivity : Activity() {
             setPadding(dp(14), dp(26), dp(14), dp(14))
             background = PaperDrawable(d)
         }
-
-        // thin transfer bar (target phone only)
-        barTrack = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            weightSum = 1000f
-            setBackgroundColor(0x22888888)
-            visibility = View.GONE
-        }
-        barFill = View(this)
-        barTrack.addView(barFill, LinearLayout.LayoutParams(0, match, 0f))
-        caption = styled(TextView(this), 11f, 0xFF888888.toInt()).apply { gravity = Gravity.CENTER }
-        root.addView(barTrack, LinearLayout.LayoutParams(match, dp(3)))
-        root.addView(caption, LinearLayout.LayoutParams(match, wrap))
 
         status = styled(TextView(this), 18f).apply { gravity = Gravity.CENTER }
         root.addView(status, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(2) })
@@ -185,7 +171,11 @@ class GameActivity : Activity() {
         root.addView(action, LinearLayout.LayoutParams(match, dp(66)).apply {
             topMargin = dp(8); marginStart = dp(18); marginEnd = dp(18)
         })
-        setContentView(root)
+        ring = TransferRing(this)
+        val frame = FrameLayout(this)
+        frame.addView(root, FrameLayout.LayoutParams(match, match))
+        frame.addView(ring, FrameLayout.LayoutParams(match, match))
+        setContentView(frame)
     }
 
     private fun hearts(hp: Int): SpannableStringBuilder {
@@ -270,21 +260,12 @@ class GameActivity : Activity() {
         }
     }
 
-    /** Subtle progress for the target phone only; the sender never sets TransferStatus. */
+    /** Ring progress for the target phone only; the sender never sets TransferStatus. */
     private fun refreshTransfer() {
-        val s = TransferStatus
-        if (!s.active) return
-        val frac = if (s.total <= 0L) 1f else (s.done.toFloat() / s.total).coerceIn(0f, 1f)
-        barTrack.visibility = View.VISIBLE
-        (barFill.layoutParams as LinearLayout.LayoutParams).weight = frac * 1000f
-        barFill.requestLayout()
-        if (s.complete) {
-            barFill.setBackgroundColor(0xFF4CAF50.toInt())
-            caption.text = "Transfer complete"
-        } else {
-            barFill.setBackgroundColor(0xFF9E9E9E.toInt())
-            caption.text = "Receiving ${(frac * 100).toInt()}%"
-        }
+        val t = TransferStatus
+        if (!t.active) return
+        val frac = if (t.total <= 0L) 1f else (t.done.toFloat() / t.total).coerceIn(0f, 1f)
+        ring.update(true, frac, t.complete)
     }
 
     // ---------- game flow ----------
