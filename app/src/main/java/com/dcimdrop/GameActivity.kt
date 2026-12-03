@@ -1,10 +1,8 @@
 package com.dcimdrop
 
 import android.app.Activity
-import android.graphics.Color
+import android.content.Intent
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -13,19 +11,18 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 
 private enum class Phase { CONNECTING, CHOOSING, LOCKED, REVEALED, OVER }
 
 /**
- * Two-phone card duel, drawn like a child's crayon picture.
+ * Card Duel, drawn like a child's crayon picture.
  * Player 0 = hotspot host, player 1 = the joined phone.
  * Both phones run the same rules; only the chosen card/level is sent over the wire,
  * and the host's choice is only sent once both players have locked in.
  */
-class GameActivity : Activity() {
+class GameActivity : Activity(), LinkListener {
 
     private var game = Game()
     private var me = 0
@@ -36,9 +33,9 @@ class GameActivity : Activity() {
     private var locked: Choice? = null
     private var lastReveal = ""
     private val pending = HashMap<Int, Choice>()
-    private lateinit var net: GameNet
     private var d = 1f
 
+    private lateinit var chrome: Chrome
     private lateinit var status: TextView
     private lateinit var oppInfo: TextView
     private lateinit var center: TextView
@@ -46,35 +43,25 @@ class GameActivity : Activity() {
     private lateinit var action: Button
     private val cardButtons = Array(3) { arrayOfNulls<Button>(3) }
 
-    private val handler = Handler(Looper.getMainLooper())
-    private lateinit var ring: TransferRing
-    private val poll = object : Runnable {
-        override fun run() {
-            refreshTransfer()
-            handler.postDelayed(this, 500)
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         d = resources.displayMetrics.density
+        Link.start(applicationContext)
         buildUi()
         updateUi()
-        handler.post(poll)
-
-        net = GameNet(
-            this,
-            onConnected = { host -> runOnUiThread { onConnected(host) } },
-            onChoice = { t, c -> runOnUiThread { onOpponent(t, c) } }
-        )
-        net.start()
     }
 
-    override fun onDestroy() {
-        handler.removeCallbacks(poll)
-        net.close()
-        super.onDestroy()
+    override fun onResume() {
+        super.onResume()
+        chrome.start()
+        Link.attach(this)
+    }
+
+    override fun onPause() {
+        Link.detach(this)
+        chrome.stop()
+        super.onPause()
     }
 
     // ---------- UI ----------
@@ -171,11 +158,9 @@ class GameActivity : Activity() {
         root.addView(action, LinearLayout.LayoutParams(match, dp(66)).apply {
             topMargin = dp(8); marginStart = dp(18); marginEnd = dp(18)
         })
-        ring = TransferRing(this)
-        val frame = FrameLayout(this)
-        frame.addView(root, FrameLayout.LayoutParams(match, match))
-        frame.addView(ring, FrameLayout.LayoutParams(match, match))
-        setContentView(frame)
+
+        chrome = Chrome(this, root)
+        setContentView(chrome.root)
     }
 
     private fun hearts(hp: Int): SpannableStringBuilder {
@@ -260,14 +245,6 @@ class GameActivity : Activity() {
         }
     }
 
-    /** Ring progress for the target phone only; the sender never sets TransferStatus. */
-    private fun refreshTransfer() {
-        val t = TransferStatus
-        if (!t.active) return
-        val frac = if (t.total <= 0L) 1f else (t.done.toFloat() / t.total).coerceIn(0f, 1f)
-        ring.update(true, frac, t.complete)
-    }
-
     // ---------- game flow ----------
 
     private fun select(c: Choice) {
@@ -285,11 +262,13 @@ class GameActivity : Activity() {
         }
     }
 
+    private fun sendChoice(t: Int, c: Choice) = Link.send(T_DUEL, t, c.card.ordinal, c.level)
+
     private fun lockIn() {
         val c = selected ?: return
         locked = c
         phase = Phase.LOCKED
-        if (me == 1) net.send(turn, c)      // the joined phone sends right away
+        if (me == 1) sendChoice(turn, c)      // the joined phone sends right away
         tryReveal()
         updateUi()
     }
@@ -304,15 +283,32 @@ class GameActivity : Activity() {
         updateUi()
     }
 
-    private fun onConnected(host: Boolean) {
+    override fun onLink(host: Boolean) {
         if (!started) {
             started = true
             me = if (host) 0 else 1
             phase = Phase.CHOOSING
         } else if (me == 1 && phase == Phase.LOCKED) {
-            locked?.let { net.send(turn, it) }  // connection blipped: resend our pick
+            locked?.let { sendChoice(turn, it) }  // connection blipped: resend our pick
         }
         updateUi()
+    }
+
+    override fun onMessage(m: IntArray) {
+        when (m[0]) {
+            T_DUEL -> if (m.size >= 4 && m[2] in 0..2 && m[3] in 1..3) {
+                onOpponent(m[1], Choice(Card.values()[m[2]], m[3]))
+            }
+            T_PICK -> if (m.size >= 2) {
+                if (m[1] == GAME_MEMORY) {
+                    Link.detach(this)
+                    startActivity(Intent(this, MemoryActivity::class.java))
+                    finish()
+                } else if (started) {
+                    newGame()                      // host started a fresh duel
+                }
+            }
+        }
     }
 
     private fun onOpponent(t: Int, c: Choice) {
@@ -325,7 +321,7 @@ class GameActivity : Activity() {
         val mine = locked ?: return
         if (phase != Phase.LOCKED) return
         val theirs = pending.remove(turn) ?: return
-        if (me == 0) net.send(turn, mine)   // host reveals its pick only now
+        if (me == 0) sendChoice(turn, mine)   // host reveals its pick only now
 
         val c = if (me == 0) arrayOf(mine, theirs) else arrayOf(theirs, mine)
         val out = game.resolve(c[0], c[1])

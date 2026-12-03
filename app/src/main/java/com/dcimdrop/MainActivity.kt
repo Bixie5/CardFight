@@ -54,7 +54,7 @@ class MainActivity : Activity() {
             stateListAnimator = null
             background = CrayonDrawable(d, Crayon.GREEN, seed = 3L, thickDp = 4f, radiusDp = 22f)
             rotation = 2f
-            setOnClickListener { startActivity(Intent(this@MainActivity, GameActivity::class.java)) }
+            setOnClickListener { startActivity(Intent(this@MainActivity, MenuActivity::class.java)) }
         }
         root.addView(play, LinearLayout.LayoutParams((250 * d).toInt(), (116 * d).toInt()))
         setContentView(root)
