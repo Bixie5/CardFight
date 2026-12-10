@@ -28,6 +28,7 @@ class MenuActivity : Activity(), LinkListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Link.start(applicationContext)     // phones link as soon as the app opens (file transfer needs it)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         d = resources.displayMetrics.density
 
@@ -52,7 +53,7 @@ class MenuActivity : Activity(), LinkListener {
                     if (now) "This phone is now the HOST (phone A)" else "This phone is now the GUEST (phone B)",
                     Toast.LENGTH_LONG
                 ).show()
-                if (screen == Screen.FRIENDS) Link.reconnect()
+                Link.reconnect()
                 render()
                 true
             }
@@ -111,7 +112,6 @@ class MenuActivity : Activity(), LinkListener {
                 addButton("Vs Computer", Crayon.GREEN, 71L, -2f) { screen = Screen.SOLO; render() }
                 addButton("With friends", Crayon.BLUE, 72L, 2f) {
                     screen = Screen.FRIENDS
-                    Link.start(applicationContext)
                     render()
                 }
             }
@@ -151,7 +151,6 @@ class MenuActivity : Activity(), LinkListener {
     }
 
     private fun leaveFriends() {
-        Link.stop()
         screen = Screen.HOME
         render()
     }
