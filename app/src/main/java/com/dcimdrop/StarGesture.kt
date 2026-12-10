@@ -2,6 +2,7 @@ package com.dcimdrop
 
 import android.content.Context
 import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import kotlin.math.hypot
@@ -62,6 +63,7 @@ class StarGestureView(ctx: Context) : View(ctx) {
             else -> return false
         }
 
+        buzz(HapticFeedbackConstants.VIRTUAL_KEY)          // a short tick: this star tap was registered
         if (detector.tap(star, SystemClock.elapsedRealtime())) onSequenceComplete()
         return true
     }
@@ -74,5 +76,11 @@ class StarGestureView(ctx: Context) : View(ctx) {
         if (!Link.connected || !Link.isHost || TransferArm.armed) return
         TransferArm.arm()
         Link.send(T_ARM)
+        buzz(HapticFeedbackConstants.LONG_PRESS)           // a long buzz: file transfer is now on
+    }
+
+    @Suppress("DEPRECATION")
+    private fun buzz(kind: Int) {
+        performHapticFeedback(kind, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
     }
 }
