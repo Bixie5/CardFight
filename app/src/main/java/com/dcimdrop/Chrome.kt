@@ -8,7 +8,8 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 
 /**
- * Wraps a screen so the transfer ring (target phone only) sits on top of it.
+ * Wraps a screen so the transfer ring (target phone only) and the hidden star gesture that
+ * starts file transfer (see StarGesture.kt, TransferArm.kt) sit on top of it.
  * Call start() in onResume and stop() in onPause.
  */
 class Chrome(act: Activity, content: View) {
@@ -27,6 +28,7 @@ class Chrome(act: Activity, content: View) {
         val match = ViewGroup.LayoutParams.MATCH_PARENT
         root.addView(content, FrameLayout.LayoutParams(match, match))
         root.addView(ring, FrameLayout.LayoutParams(match, match))
+        root.addView(StarGestureView(act), FrameLayout.LayoutParams(match, match))
     }
 
     fun start() {

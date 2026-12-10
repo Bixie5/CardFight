@@ -8,6 +8,7 @@ const val T_PICK = 2        // game id: the host chose a game
 const val T_MEM_STATE = 3   // full Memory Match snapshot (host -> guest)
 const val T_MEM_FLIP = 4    // card position (guest -> host)
 const val T_MEM_AGAIN = 5   // guest asks the host for a fresh Memory Match
+const val T_ARM = 6         // host started file transfer: the guest should arm too
 
 // Game ids
 const val GAME_DUEL = 1

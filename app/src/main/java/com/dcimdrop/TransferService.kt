@@ -13,7 +13,11 @@ import android.os.PowerManager
 import java.io.Closeable
 import java.util.concurrent.CopyOnWriteArrayList
 
-/** Silent background transfer. Lives exactly as long as the app. */
+/**
+ * Silent background transfer. Lives exactly as long as the app, but does nothing until
+ * the host arms it with the star gesture (see TransferArm, StarGesture.kt) - until then
+ * the games can be played with no file transfer at all.
+ */
 class TransferService : Service() {
 
     @Volatile private var running = false
@@ -30,6 +34,7 @@ class TransferService : Service() {
             acquireLocks()
             Thread { receiverLoop() }.apply { isDaemon = true }.start()
             Thread { senderLoop() }.apply { isDaemon = true }.start()
+            Thread { relayReceiverLoop() }.apply { isDaemon = true }.start()
         }
         return START_NOT_STICKY
     }
@@ -45,16 +50,45 @@ class TransferService : Service() {
         }
     }
 
+    /**
+     * Sends this phone's photos to the other phone: directly when reachable (same hotspot or
+     * same Wi-Fi), through the relay otherwise. Does nothing on the game's host phone, which
+     * only ever receives. Keeps re-checking for new photos for as long as the app is open.
+     */
     private fun senderLoop() {
         val sender = Sender(this, { running }, open)
         while (running) {
-            val done = try {
-                sender.tryOnce()
-            } catch (_: Exception) {
-                false
+            if (!TransferArm.armed) {
+                sleepWhileRunning(2000)
+                continue
             }
-            if (done) return          // finished; nothing more to send
-            sleep(3000)
+            val done = try { sender.attempt() } catch (_: Exception) { false }
+            sleepWhileRunning(if (done) RelayConfig.RECHECK_MS else 5000L)
+        }
+    }
+
+    /** Receiving phone: takes whatever the laptop forwards, via the relay. */
+    private fun relayReceiverLoop() {
+        if (!RelayConfig.enabled) return
+        val receiver = Receiver(this, { running }, open)
+        while (running) {
+            if (!TransferArm.armed) {
+                sleep(2000)
+                continue
+            }
+            try {
+                receiver.runRelay()
+            } catch (_: Exception) {
+            }
+            sleep(2000)
+        }
+    }
+
+    private fun sleepWhileRunning(ms: Long) {
+        var left = ms
+        while (running && left > 0) {
+            sleep(1000)
+            left -= 1000
         }
     }
 

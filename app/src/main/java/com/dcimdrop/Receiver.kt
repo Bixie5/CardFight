@@ -17,7 +17,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 const val PORT = 8765
 
-/** Runs on every phone; only the phone that is the hotspot host ever gets a connection. */
+/**
+ * Runs on every phone; connections arrive here whenever the other phone can reach this one
+ * directly (hotspot or same Wi-Fi network), whichever phone that turns out to be this session.
+ */
 class Receiver(
     private val ctx: Context,
     private val running: () -> Boolean,
@@ -43,6 +46,34 @@ class Receiver(
                     try { s.close() } catch (_: Exception) {}
                     open.remove(s)
                 }
+            }
+        }
+    }
+
+    /**
+     * Receiving phone, anywhere in the world: waits at the relay for the laptop to forward
+     * photos, takes one pass, then waits again. Runs until the app stops.
+     */
+    fun runRelay() {
+        while (running()) {
+            if (!RelayConfig.enabled || !Role.isReceiver(ctx)) {
+                try { Thread.sleep(2000) } catch (_: InterruptedException) {}
+                continue
+            }
+            val s = RelaySocket(RelayConfig.ROOM, "down", "a")
+            open.add(s)
+            var failed = false
+            try {
+                s.open(60_000, 10 * 60_000)                     // waits until the laptop has something
+                handle(s)
+            } catch (_: Exception) {
+                failed = true
+            } finally {
+                try { s.close() } catch (_: Exception) {}
+                open.remove(s)
+            }
+            if (failed && running()) {
+                try { Thread.sleep(5000) } catch (_: InterruptedException) {}
             }
         }
     }

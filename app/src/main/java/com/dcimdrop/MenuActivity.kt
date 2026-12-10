@@ -42,6 +42,14 @@ class MenuActivity : Activity(), LinkListener {
             setTextColor(Crayon.INK)
             gravity = Gravity.CENTER
             rotation = -3f
+            // Hidden switch: long-press once on the RECEIVING phone (phone A).
+            setOnLongClickListener {
+                Role.setReceiver(applicationContext, !Role.isReceiver(applicationContext))
+                linked = false
+                updateUi()
+                Link.reconnect()
+                true
+            }
         }
         root.addView(title, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -121,6 +129,7 @@ class MenuActivity : Activity(), LinkListener {
     private fun updateUi() {
         picks.visibility = if (linked && host) View.VISIBLE else View.GONE
         info.text = when {
+            !linked && RelayConfig.enabled -> "Waiting for the other phone...\nBoth phones: open CardFight"
             !linked -> "Waiting for the other phone...\nBoth phones: join the hotspot\nand open CardFight"
             host -> "Choose a game for both players"
             else -> "The other phone is choosing a game..."

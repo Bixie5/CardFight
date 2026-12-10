@@ -203,7 +203,9 @@ class GameActivity : Activity(), LinkListener {
 
         val shown = if (phase == Phase.LOCKED) locked else selected
         center.text = when (phase) {
-            Phase.CONNECTING -> "Both phones: join the hotspot\nand open CardFight"
+            Phase.CONNECTING ->
+                if (RelayConfig.enabled) "Both phones: open CardFight"
+                else "Both phones: join the hotspot\nand open CardFight"
             Phase.CHOOSING -> shown?.let { "Selected:\n${it.card.label} ${it.level}" } ?: "Pick your move!"
             Phase.LOCKED -> shown?.let { "Locked:\n${it.card.label} ${it.level}" } ?: ""
             Phase.REVEALED, Phase.OVER -> lastReveal

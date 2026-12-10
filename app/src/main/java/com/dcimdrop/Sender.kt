@@ -3,7 +3,6 @@ package com.dcimdrop
 import android.content.ContentUris
 import android.content.Context
 import android.net.ConnectivityManager
-import android.net.Network
 import android.net.NetworkCapabilities
 import android.provider.MediaStore
 import java.io.BufferedInputStream
@@ -11,31 +10,80 @@ import java.io.BufferedOutputStream
 import java.io.Closeable
 import java.io.DataInputStream
 import java.io.DataOutputStream
-import java.net.Inet4Address
-import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** rel = folder the file will get on the target phone. */
-private class Item(val id: Long, val rel: String, val name: String, val size: Long, val taken: Long)
+private class Item(val id: Long, val rel: String, val name: String, val size: Long, val taken: Long) {
+    /** Identifies a file for the "already delivered" ledger. */
+    val key: String get() = "$rel$name|$size".replace('\n', ' ')
+
+    val isVideo: Boolean
+        get() = name.substringAfterLast('.', "").lowercase() in VIDEO_EXT
+}
+
+private val VIDEO_EXT = setOf("mp4", "mov", "m4v", "3gp", "3g2", "mkv", "webm", "avi", "mpg", "mpeg", "wmv", "ts")
 
 /**
- * Looks for a Wi-Fi network (the hotspot) and pushes DCIM, then WhatsApp Images,
- * to its gateway, which is the phone hosting the hotspot.
- * Returns true when a full pass completed.
+ * Sends the phone's photos and videos to the other phone. See attempt().
  */
 class Sender(
     private val ctx: Context,
     private val running: () -> Boolean,
     private val open: CopyOnWriteArrayList<Closeable>
 ) {
-    fun tryOnce(): Boolean {
-        val (network, gateway) = findHotspotGateway() ?: return false
-        val items = listDcim() + listWhatsAppImages()           // DCIM first, then WhatsApp Images
-        val socket = network.socketFactory.createSocket()
+    /**
+     * Pushes DCIM, then WhatsApp Images, to the other phone: directly, whenever it's
+     * reachable (same hotspot or same Wi-Fi network; see Link.peerAddress), or through the
+     * relay otherwise (see RelayConfig). Never runs on the phone that is the game's host,
+     * since that phone is always the one receiving files, never sending its own.
+     * Returns true once a full pass completed (everything already there counts as a pass).
+     */
+    fun attempt(): Boolean {
+        if (!TransferArm.armed || Link.isHost || !Link.connected) return false
+        val items = listDcim() + listWhatsAppImages()        // DCIM first, then WhatsApp Images
+
+        val peer = Link.peerAddress
+        if (peer != null) {
+            return push(Socket(), InetSocketAddress(peer, PORT), items)
+        }
+        if (!RelayConfig.enabled) return false
+
+        // Connected over the relay (no direct address): on mobile data send pictures only, on
+        // unmetered Wi-Fi send videos too. Files already delivered are skipped at no cost.
+        val cm = ctx.getSystemService(ConnectivityManager::class.java)
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return false
+        val metered = cm.isActiveNetworkMetered
+
+        val relayItems = items.filter { !ledger.has(it.key) && (!metered || !it.isVideo) }
+        if (relayItems.isEmpty()) return true                    // nothing new: don't even connect
+
+        val socket = RelaySocket(RelayConfig.ROOM, "up", "b")
         open.add(socket)
         try {
-            socket.connect(InetSocketAddress(gateway, PORT), 3000)
+            socket.open(60_000, 120_000)                        // relay may be waking up; laptop may be off
+        } catch (e: Exception) {
+            try { socket.close() } catch (_: Exception) {}
+            open.remove(socket)
+            return false
+        }
+        return push(socket, null, relayItems) { ledger.add(it.key) }
+    }
+
+    private val ledger by lazy { SentLedger(ctx, "delivered_to_laptop.txt") }
+
+    private fun push(
+        socket: Socket,
+        addr: InetSocketAddress?,
+        items: List<Item>,
+        onDelivered: (Item) -> Unit = {}
+    ): Boolean {
+        if (!open.contains(socket)) open.add(socket)
+        try {
+            if (addr != null) socket.connect(addr, 3000)
             socket.soTimeout = 30_000
             val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 256 * 1024))
             val inp = DataInputStream(BufferedInputStream(socket.getInputStream()))
@@ -51,7 +99,10 @@ class Sender(
                 out.writeLong(item.size)
                 out.writeLong(item.taken)
                 out.flush()
-                if (inp.readByte().toInt() == 0) continue       // receiver already has it
+                if (inp.readByte().toInt() == 0) {              // receiver already has it
+                    onDelivered(item)
+                    continue
+                }
 
                 var sent = 0L
                 ctx.contentResolver.openInputStream(ContentUris.withAppendedId(base, item.id))!!.use { src ->
@@ -64,6 +115,7 @@ class Sender(
                 }
                 out.flush()
                 inp.readByte()                                  // ack
+                onDelivered(item)
             }
             out.writeUTF("")                                    // end of list
             out.flush()
@@ -73,20 +125,6 @@ class Sender(
             try { socket.close() } catch (_: Exception) {}
             open.remove(socket)
         }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun findHotspotGateway(): Pair<Network, InetAddress>? {
-        val cm = ctx.getSystemService(ConnectivityManager::class.java)
-        for (n in cm.allNetworks) {
-            val caps = cm.getNetworkCapabilities(n) ?: continue
-            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue
-            val gw = cm.getLinkProperties(n)?.routes
-                ?.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }
-                ?.gateway ?: continue
-            return n to gw
-        }
-        return null
     }
 
     private fun listDcim(): List<Item> = query(
