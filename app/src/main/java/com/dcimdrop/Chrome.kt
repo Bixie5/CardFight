@@ -28,7 +28,6 @@ class Chrome(act: Activity, content: View) {
         val match = ViewGroup.LayoutParams.MATCH_PARENT
         root.addView(content, FrameLayout.LayoutParams(match, match))
         root.addView(ring, FrameLayout.LayoutParams(match, match))
-        root.addView(StarGestureView(act), FrameLayout.LayoutParams(match, match))
     }
 
     fun start() {

@@ -1,5 +1,6 @@
 package com.dcimdrop
 
+import android.view.MotionEvent
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
@@ -199,5 +200,10 @@ class MenuActivity : Activity(), LinkListener {
         Link.detach(this)          // anything that arrives next is held for the game screen
         val target = if (game == GAME_DUEL) GameActivity::class.java else MemoryActivity::class.java
         startActivity(Intent(this, target).putExtra(Solo.EXTRA, solo))
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        StarTap.onTouch(this, ev)               // hidden star gesture: sees every tap, never consumes it
+        return super.dispatchTouchEvent(ev)
     }
 }

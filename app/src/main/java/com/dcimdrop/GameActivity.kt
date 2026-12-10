@@ -1,5 +1,6 @@
 package com.dcimdrop
 
+import android.view.MotionEvent
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
@@ -371,5 +372,10 @@ class GameActivity : Activity(), LinkListener {
         selected = null
         turn++
         phase = if (r >= 0) Phase.OVER else Phase.REVEALED
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        StarTap.onTouch(this, ev)               // hidden star gesture: sees every tap, never consumes it
+        return super.dispatchTouchEvent(ev)
     }
 }

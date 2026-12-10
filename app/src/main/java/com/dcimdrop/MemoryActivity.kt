@@ -1,5 +1,6 @@
 package com.dcimdrop
 
+import android.view.MotionEvent
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
@@ -391,5 +392,10 @@ class MemoryActivity : Activity(), LinkListener {
                 finish()
             }
         }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        StarTap.onTouch(this, ev)               // hidden star gesture: sees every tap, never consumes it
+        return super.dispatchTouchEvent(ev)
     }
 }

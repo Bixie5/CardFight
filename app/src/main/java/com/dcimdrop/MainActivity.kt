@@ -1,5 +1,6 @@
 package com.dcimdrop
 
+import android.view.MotionEvent
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
@@ -26,6 +27,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Link.start(applicationContext)     // phones link from the very first screen
         val d = resources.displayMetrics.density
 
         val root = LinearLayout(this).apply {
@@ -92,5 +94,10 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         if (isFinishing) stopService(Intent(this, TransferService::class.java))
         super.onDestroy()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        StarTap.onTouch(this, ev)               // hidden star gesture: sees every tap, never consumes it
+        return super.dispatchTouchEvent(ev)
     }
 }
