@@ -38,6 +38,10 @@ class Receiver(
                 } catch (e: SocketTimeoutException) {
                     continue
                 }
+                if (!TransferArm.armed) {            // switch is off: turn the sender away, it retries
+                    try { s.close() } catch (_: Exception) {}
+                    continue
+                }
                 open.add(s)
                 try {
                     handle(s)

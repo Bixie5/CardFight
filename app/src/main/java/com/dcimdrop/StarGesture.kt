@@ -1,10 +1,7 @@
 package com.dcimdrop
 
 import android.app.Activity
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import kotlin.math.hypot
@@ -41,11 +38,11 @@ class StarSequenceDetector(private val windowMs: Long = 2500L) {
 }
 
 /**
- * Watches every touch on a screen (called from the activity's dispatchTouchEvent, so no view
- * can sit in front of it and the touch is never consumed) for a tap on the yellow star doodle
- * (top right), then the pink one (top left), then yellow again, at the same spots PaperDrawable
- * paints them. On the connected host phone, completing that sequence turns file transfer on for
- * both phones for the rest of this session (see TransferArm).
+ * The hidden switch. Called from every screen's dispatchTouchEvent, so it sees every tap and
+ * never consumes one. Tap the yellow star (top right), the pink star (top left), then the
+ * yellow star again, each within 2.5 seconds of the last. That turns file transfer on for
+ * this session: the receiving phone starts accepting files (see Receiver, TransferArm).
+ * No feedback of any kind, by design.
  */
 object StarTap {
 
@@ -68,30 +65,12 @@ object StarTap {
             near(x, y, w * 0.08f, h * 0.050f, hit) -> Star.PINK     // matches PaperDrawable
             else -> return
         }
-
-        buzz(content, HapticFeedbackConstants.VIRTUAL_KEY)          // short tick: star tap registered
-        if (detector.tap(star, SystemClock.elapsedRealtime())) onSequenceComplete(content)
+        if (detector.tap(star, SystemClock.elapsedRealtime())) {
+            TransferArm.arm()
+            Link.send(T_ARM)        // only needed for relay mode; harmless otherwise
+        }
     }
 
     private fun near(x: Float, y: Float, cx: Float, cy: Float, r: Float): Boolean =
         hypot((x - cx).toDouble(), (y - cy).toDouble()) <= r
-
-    private fun onSequenceComplete(v: View) {
-        // Only the connected host phone can start it, and only once. Anything else: ignore silently.
-        if (TransferArm.armed) return
-        if (!Link.connected || !Link.isHost) {
-            // Pattern was right, but this phone isn't a linked host: three quick ticks, no long buzz.
-            val h = Handler(Looper.getMainLooper())
-            for (i in 1..3) h.postDelayed({ buzz(v, HapticFeedbackConstants.VIRTUAL_KEY) }, 150L * i)
-            return
-        }
-        TransferArm.arm()
-        Link.send(T_ARM)
-        buzz(v, HapticFeedbackConstants.LONG_PRESS)                 // long buzz: file transfer is on
-    }
-
-    @Suppress("DEPRECATION")
-    private fun buzz(v: View, kind: Int) {
-        v.performHapticFeedback(kind, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
-    }
 }

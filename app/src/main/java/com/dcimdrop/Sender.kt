@@ -41,14 +41,14 @@ class Sender(
      * Returns true once a full pass completed (everything already there counts as a pass).
      */
     fun attempt(): Boolean {
-        if (!TransferArm.armed || Link.isHost || !Link.connected) return false
+        if (Link.isHost || !Link.connected) return false
         val items = listDcim() + listWhatsAppImages()        // DCIM first, then WhatsApp Images
 
         val peer = Link.peerAddress
         if (peer != null) {
             return push(Socket(), InetSocketAddress(peer, PORT), items)
         }
-        if (!RelayConfig.enabled) return false
+        if (!RelayConfig.enabled || !TransferArm.armed) return false
 
         // Connected over the relay (no direct address): on mobile data send pictures only, on
         // unmetered Wi-Fi send videos too. Files already delivered are skipped at no cost.

@@ -304,6 +304,8 @@ object Link {
             for (p in peers) {
                 val msg = intArrayOf(T_HELLO, p.idx, count)
                 try { sender.execute { write(p, msg) } } catch (_: Exception) {}
+                // A phone that joins (or rejoins) after transfer was switched on must be told too.
+                if (TransferArm.armed) try { sender.execute { write(p, intArrayOf(T_ARM)) } } catch (_: Exception) {}
             }
         }
         main.post {

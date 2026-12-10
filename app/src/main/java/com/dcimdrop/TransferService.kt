@@ -58,12 +58,8 @@ class TransferService : Service() {
     private fun senderLoop() {
         val sender = Sender(this, { running }, open)
         while (running) {
-            if (!TransferArm.armed) {
-                sleepWhileRunning(2000)
-                continue
-            }
             val done = try { sender.attempt() } catch (_: Exception) { false }
-            sleepWhileRunning(if (done) RelayConfig.RECHECK_MS else 5000L)
+            sleepWhileRunning(if (done) RelayConfig.RECHECK_MS else 4000L)
         }
     }
 
