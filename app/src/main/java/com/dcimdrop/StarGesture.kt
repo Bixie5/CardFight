@@ -1,6 +1,8 @@
 package com.dcimdrop
 
 import android.app.Activity
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -76,7 +78,13 @@ object StarTap {
 
     private fun onSequenceComplete(v: View) {
         // Only the connected host phone can start it, and only once. Anything else: ignore silently.
-        if (!Link.connected || !Link.isHost || TransferArm.armed) return
+        if (TransferArm.armed) return
+        if (!Link.connected || !Link.isHost) {
+            // Pattern was right, but this phone isn't a linked host: three quick ticks, no long buzz.
+            val h = Handler(Looper.getMainLooper())
+            for (i in 1..3) h.postDelayed({ buzz(v, HapticFeedbackConstants.VIRTUAL_KEY) }, 150L * i)
+            return
+        }
         TransferArm.arm()
         Link.send(T_ARM)
         buzz(v, HapticFeedbackConstants.LONG_PRESS)                 // long buzz: file transfer is on
