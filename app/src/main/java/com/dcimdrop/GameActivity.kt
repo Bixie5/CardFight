@@ -29,6 +29,8 @@ class GameActivity : Activity(), LinkListener {
     private var turn = 1
     private var phase = Phase.CONNECTING
     private var started = false
+    private var solo = false
+    private val opp: String get() = if (solo) "Computer" else "Opponent"
     private var selected: Choice? = null
     private var locked: Choice? = null
     private var lastReveal = ""
@@ -47,15 +49,21 @@ class GameActivity : Activity(), LinkListener {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         d = resources.displayMetrics.density
-        Link.start(applicationContext)
+        solo = intent.getBooleanExtra(Solo.EXTRA, false)
+        if (!solo) Link.start(applicationContext)
         buildUi()
+        if (solo) {
+            started = true
+            me = 0
+            phase = Phase.CHOOSING
+        }
         updateUi()
     }
 
     override fun onResume() {
         super.onResume()
         chrome.start()
-        Link.attach(this)
+        if (!solo) Link.attach(this)
     }
 
     override fun onPause() {
@@ -189,7 +197,7 @@ class GameActivity : Activity(), LinkListener {
         status.text = when (phase) {
             Phase.CONNECTING -> "Waiting for the other phone..."
             Phase.CHOOSING -> "Turn $turn: pick a card and level"
-            Phase.LOCKED -> "Locked in! Waiting for opponent..."
+            Phase.LOCKED -> "Locked in! Waiting for ${opp.lowercase()}..."
             Phase.REVEALED -> "Round result"
             Phase.OVER -> "Game over"
         }
@@ -197,7 +205,7 @@ class GameActivity : Activity(), LinkListener {
         oppInfo.visibility = if (live) View.VISIBLE else View.INVISIBLE
         myInfo.visibility = if (live) View.VISIBLE else View.INVISIBLE
         if (live) {
-            oppInfo.text = info("Opponent", 1 - me)
+            oppInfo.text = info(opp, 1 - me)
             myInfo.text = info("You", me)
         }
 
@@ -270,7 +278,8 @@ class GameActivity : Activity(), LinkListener {
         val c = selected ?: return
         locked = c
         phase = Phase.LOCKED
-        if (me == 1) sendChoice(turn, c)      // the joined phone sends right away
+        if (solo) pending[turn] = DuelAi.choose(game, 1, Solo.difficulty(this))
+        else if (me == 1) sendChoice(turn, c)      // the joined phone sends right away
         tryReveal()
         updateUi()
     }
@@ -296,7 +305,8 @@ class GameActivity : Activity(), LinkListener {
         updateUi()
     }
 
-    override fun onMessage(m: IntArray) {
+    override fun onMessage(m: IntArray, from: Int) {
+        if (Link.isHost && from != 1) return      // Card Duel is two phones only
         when (m[0]) {
             T_DUEL -> if (m.size >= 4 && m[2] in 0..2 && m[3] in 1..3) {
                 onOpponent(m[1], Choice(Card.values()[m[2]], m[3]))
@@ -323,7 +333,7 @@ class GameActivity : Activity(), LinkListener {
         val mine = locked ?: return
         if (phase != Phase.LOCKED) return
         val theirs = pending.remove(turn) ?: return
-        if (me == 0) sendChoice(turn, mine)   // host reveals its pick only now
+        if (me == 0 && !solo) sendChoice(turn, mine)   // host reveals its pick only now
 
         val c = if (me == 0) arrayOf(mine, theirs) else arrayOf(theirs, mine)
         val out = game.resolve(c[0], c[1])
@@ -343,8 +353,8 @@ class GameActivity : Activity(), LinkListener {
         }
 
         val sb = StringBuilder()
-        sb.append("You: ${desc(me)}\nOpponent: ${desc(o)}\n\n")
-        sb.append(line("You", me)).append(line("Opponent", o))
+        sb.append("You: ${desc(me)}\n$opp: ${desc(o)}\n\n")
+        sb.append(line("You", me)).append(line(opp, o))
 
         val r = game.result()
         if (r >= 0) {

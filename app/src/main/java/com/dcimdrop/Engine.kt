@@ -15,6 +15,12 @@ class Player {
 
     fun isUsed(card: Card, level: Int) = used[card.ordinal][level - 1]
 
+    fun copyFrom(o: Player) {
+        hp = o.hp
+        bonus = o.bonus
+        for (i in 0..2) for (j in 0..2) used[i][j] = o.used[i][j]
+    }
+
     /** Using the last remaining level of a card refreshes all three levels of that card. */
     fun markUsed(card: Card, level: Int) {
         val row = used[card.ordinal]
@@ -31,6 +37,12 @@ class Outcome(
 
 class Game {
     val players = arrayOf(Player(), Player())
+
+    fun copy(): Game {
+        val g = Game()
+        for (i in 0..1) g.players[i].copyFrom(players[i])
+        return g
+    }
 
     /** -1 = ongoing, 0 / 1 = that player won, 2 = draw. */
     fun result(): Int {

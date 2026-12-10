@@ -9,6 +9,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import java.util.Random
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -18,56 +19,70 @@ private val EMOJI = arrayOf(
     "🐸", "🦋", "🎈", "🍓", "🚀", "🌸", "🐟"
 )
 
+private val PLAYER_COLORS = intArrayOf(Crayon.MINT, Crayon.PINK, 0xFFFFF59D.toInt(), 0xFFBBDEFB.toInt())
+
 /**
- * Memory Match, 4 x 7. The hotspot-host phone runs the game (player 0) and sends a
- * snapshot of the board after every move; the other phone (player 1) sends the card
- * it taps and draws whatever snapshot it gets. Face-down cards are never sent.
+ * Memory Match, 4 x 7, for 2 to 4 players. The hotspot-host phone runs the game (player 0)
+ * and sends a snapshot of the board after every move; guest phones (players 1..3) send the
+ * card they tap and draw whatever snapshot they get. Face-down cards are never sent.
+ * Single player: this phone runs the game and the computer is player 1.
  */
 class MemoryActivity : Activity(), LinkListener {
 
     private var d = 1f
     private var me = 0
-    private var linked = false
-    private var game: MemoryGame? = null        // host only
-    private var mv: MemView? = null             // latest board, both phones
+    private var solo = false
+    private var game: MemoryGame? = null        // host / solo only
+    private var mv: MemView? = null             // latest board, all phones
     private val handler = Handler(Looper.getMainLooper())
+    private val rnd = Random()
+    private val seen = HashMap<Int, Int>()      // computer's memory: position -> symbol
+    private var skill = 0.75
     private val resolveTask = Runnable {
         game?.let {
             it.resolve()
+            if (it.justShuffled) seen.clear()
+            else forgetSome()
             publish()
         }
     }
+    private val aiTask = Runnable { aiMove() }
 
     private lateinit var chrome: Chrome
     private lateinit var status: TextView
     private lateinit var sub: TextView
-    private lateinit var scoreMe: TextView
-    private lateinit var scoreOpp: TextView
     private lateinit var banner: TextView
     private lateinit var again: Button
+    private val chips = arrayOfNulls<TextView>(MEM_MAX_PLAYERS)
     private val cells = arrayOfNulls<TextView>(MEM_CARDS)
     private lateinit var bgBack: Array<CrayonDrawable>
     private lateinit var bgFace: Array<CrayonDrawable>
-    private lateinit var bgMine: Array<CrayonDrawable>
-    private lateinit var bgOpp: Array<CrayonDrawable>
+    private lateinit var bgOwned: Array<Array<CrayonDrawable>>
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         d = resources.displayMetrics.density
-        Link.start(applicationContext)
+        solo = intent.getBooleanExtra(Solo.EXTRA, false)
+        if (!solo) Link.start(applicationContext)
         buildUi()
-        refresh()
+        if (solo) {
+            skill = Solo.memorySkill(Solo.difficulty(this))
+            me = 0
+            newGame()
+        } else {
+            refresh()
+        }
     }
 
     override fun onResume() {
         super.onResume()
         chrome.start()
-        Link.attach(this)
+        if (!solo) Link.attach(this)
     }
 
     override fun onPause() {
-        Link.detach(this)
+        if (!solo) Link.detach(this)
         chrome.stop()
         super.onPause()
     }
@@ -88,14 +103,21 @@ class MemoryActivity : Activity(), LinkListener {
         return tv
     }
 
+    private fun name(p: Int): String = when {
+        p == me -> "You"
+        solo -> "Computer"
+        else -> "Player ${p + 1}"
+    }
+
     private fun buildUi() {
         val match = ViewGroup.LayoutParams.MATCH_PARENT
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
 
         bgBack = Array(MEM_CARDS) { CrayonDrawable(d, Crayon.ORANGE, seed = 100L + it, radiusDp = 12f) }
         bgFace = Array(MEM_CARDS) { CrayonDrawable(d, Crayon.WHITE, seed = 200L + it, hatch = false, radiusDp = 12f) }
-        bgMine = Array(MEM_CARDS) { CrayonDrawable(d, Crayon.MINT, seed = 300L + it, radiusDp = 12f) }
-        bgOpp = Array(MEM_CARDS) { CrayonDrawable(d, Crayon.PINK, seed = 400L + it, radiusDp = 12f) }
+        bgOwned = Array(MEM_MAX_PLAYERS) { p ->
+            Array(MEM_CARDS) { CrayonDrawable(d, PLAYER_COLORS[p], seed = 300L + 100L * p + it, radiusDp = 12f) }
+        }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -116,20 +138,20 @@ class MemoryActivity : Activity(), LinkListener {
         root.addView(head, LinearLayout.LayoutParams(match, dp(66)))
 
         val scores = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        scoreMe = styled(TextView(this), 18f).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            rotation = -1f
+        for (p in 0 until MEM_MAX_PLAYERS) {
+            val chip = styled(TextView(this), 15f).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+                rotation = if (p % 2 == 0) -1f else 1f
+                maxLines = 2
+            }
+            chips[p] = chip
+            scores.addView(chip, LinearLayout.LayoutParams(0, wrap, 1f).apply {
+                marginStart = dp(3); marginEnd = dp(3)
+            })
         }
-        scoreOpp = styled(TextView(this), 18f).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            rotation = 1f
-        }
-        scores.addView(scoreMe, LinearLayout.LayoutParams(0, wrap, 1f).apply { marginEnd = dp(6) })
-        scores.addView(scoreOpp, LinearLayout.LayoutParams(0, wrap, 1f).apply { marginStart = dp(6) })
         root.addView(scores, LinearLayout.LayoutParams(match, wrap).apply {
-            topMargin = dp(4); marginStart = dp(4); marginEnd = dp(4)
+            topMargin = dp(4); marginStart = dp(1); marginEnd = dp(1)
         })
 
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -170,7 +192,7 @@ class MemoryActivity : Activity(), LinkListener {
             stateListAnimator = null
             background = CrayonDrawable(d, Crayon.GREEN, seed = 77L, thickDp = 4f, radiusDp = 20f)
             visibility = View.GONE
-            setOnClickListener { if (me == 0) newGame() else Link.send(T_MEM_AGAIN) }
+            setOnClickListener { if (solo || me == 0) newGame() else Link.send(T_MEM_AGAIN) }
         }
         root.addView(again, LinearLayout.LayoutParams(match, dp(56)).apply {
             marginStart = dp(30); marginEnd = dp(30)
@@ -182,12 +204,14 @@ class MemoryActivity : Activity(), LinkListener {
 
     private fun refresh() {
         val v = mv
+        val n = v?.players ?: if (solo) 2 else maxOf(2, Link.playerCount)
+        val linked = solo || Link.connected
 
         status.text = when {
-            v == null -> if (linked) "Shuffling the cards..." else "Waiting for the other phone..."
+            v == null -> if (linked) "Shuffling the cards..." else "Waiting for the other phones..."
             v.over -> "Game over"
             v.current == me -> if (v.bonus) "Your turn: go again!" else "Your turn"
-            else -> "Opponent's turn"
+            else -> "${name(v.current)}'s turn"
         }
         sub.text = when {
             v == null || v.over -> ""
@@ -195,12 +219,17 @@ class MemoryActivity : Activity(), LinkListener {
             else -> "Cards reshuffle in ${v.untilShuffle} turns"
         }
 
-        scoreMe.text = "You: ${v?.score(me) ?: 0}"
-        scoreOpp.text = "Opponent: ${v?.score(1 - me) ?: 0}"
-        val myTurn = v != null && !v.over && v.current == me
-        val theirTurn = v != null && !v.over && v.current != me
-        scoreMe.background = CrayonDrawable(d, Crayon.MINT, seed = 51L, thickDp = if (myTurn) 5f else 2.5f)
-        scoreOpp.background = CrayonDrawable(d, Crayon.PINK, seed = 52L, thickDp = if (theirTurn) 5f else 2.5f)
+        for (p in 0 until MEM_MAX_PLAYERS) {
+            val chip = chips[p] ?: continue
+            if (p >= n) {
+                chip.visibility = View.GONE
+                continue
+            }
+            chip.visibility = View.VISIBLE
+            chip.text = "${name(p)}\n${v?.score(p) ?: 0}"
+            val active = v != null && !v.over && v.current == p
+            chip.background = CrayonDrawable(d, PLAYER_COLORS[p], seed = 51L + p, thickDp = if (active) 5f else 2.5f)
+        }
 
         for (i in 0 until MEM_CARDS) {
             val c = cells[i] ?: continue
@@ -218,7 +247,7 @@ class MemoryActivity : Activity(), LinkListener {
                 else -> {
                     c.text = EMOJI[v!!.sym(i) % EMOJI.size]
                     c.textSize = 26f
-                    c.background = if (v.owner(i) == me) bgMine[i] else bgOpp[i]
+                    c.background = bgOwned[v.owner(i).coerceIn(0, MEM_MAX_PLAYERS - 1)][i]
                 }
             }
         }
@@ -226,11 +255,17 @@ class MemoryActivity : Activity(), LinkListener {
         banner.text = when {
             v == null -> ""
             v.over -> {
-                val a = v.score(me)
-                val b = v.score(1 - me)
-                if (a > b) "You win! $a - $b" else if (a < b) "You lose. $a - $b" else "It's a draw! $a - $b"
+                val top = (0 until n).maxOf { v.score(it) }
+                val winners = (0 until n).filter { v.score(it) == top }
+                val mine = v.score(me)
+                when {
+                    winners.size > 1 && me in winners -> "It's a tie! $top each"
+                    winners.size > 1 -> "It's a tie!"
+                    winners[0] == me -> "You win! $mine pairs"
+                    else -> "${name(winners[0])} wins with $top"
+                }
             }
-            v.locked && v.lastMatch -> if (v.current == me) "It's a match!" else "Opponent found a match!"
+            v.locked && v.lastMatch -> if (v.current == me) "It's a match!" else "${name(v.current)} found a match!"
             v.locked -> "No match"
             v.justShuffled -> "Cards reshuffled!"
             else -> ""
@@ -243,13 +278,14 @@ class MemoryActivity : Activity(), LinkListener {
     private fun onTap(pos: Int) {
         val v = mv ?: return
         if (v.over || v.locked || v.current != me || v.state(pos) != 0) return
-        if (me == 0) hostFlip(0, pos) else Link.send(T_MEM_FLIP, pos)
+        if (solo || me == 0) hostFlip(me, pos) else Link.send(T_MEM_FLIP, pos)
     }
 
-    /** Host only: apply a flip from either player, tell the guest, schedule the end of the turn. */
+    /** Host / solo only: apply a flip from any player, tell the guests, schedule the end of the turn. */
     private fun hostFlip(player: Int, pos: Int) {
         val g = game ?: return
         if (!g.flip(player, pos)) return
+        seen[pos] = g.symbol[pos]
         publish()
         if (g.locked) {
             handler.removeCallbacks(resolveTask)
@@ -260,36 +296,95 @@ class MemoryActivity : Activity(), LinkListener {
     private fun publish() {
         val g = game ?: return
         val snap = g.snapshot()
-        Link.send(*snap)
+        if (!solo) Link.send(*snap)
         mv = MemView(snap)
         refresh()
+        scheduleAi()
     }
 
     private fun newGame() {
         handler.removeCallbacks(resolveTask)
-        game = MemoryGame()
+        handler.removeCallbacks(aiTask)
+        seen.clear()
+        game = MemoryGame(if (solo) 2 else maxOf(2, Link.playerCount))
         publish()
     }
 
-    override fun onLink(host: Boolean) {
-        linked = true
-        me = if (host) 0 else 1
-        if (host) {
-            if (game == null) game = MemoryGame()
-            publish()                       // also re-syncs the guest after a reconnect
-        } else {
-            refresh()
+    // ---------- the computer player ----------
+
+    private fun scheduleAi() {
+        val g = game ?: return
+        handler.removeCallbacks(aiTask)
+        if (!solo || g.over || g.locked || g.current != 1) return
+        handler.postDelayed(aiTask, 900L)
+    }
+
+    /** The computer slowly forgets cards it saw; harder levels forget less. */
+    private fun forgetSome() {
+        val it = seen.entries.iterator()
+        while (it.hasNext()) {
+            it.next()
+            if (rnd.nextDouble() < (1.0 - skill) * 0.25) it.remove()
         }
     }
 
-    override fun onMessage(m: IntArray) {
+    private fun aiMove() {
+        val g = game ?: return
+        if (g.over || g.locked || g.current != 1) return
+        seen.keys.removeAll { g.matched[it] }
+
+        val hidden = (0 until MEM_CARDS).filter { !g.matched[it] && !g.faceUp[it] }
+        if (hidden.isEmpty()) return
+        fun randomPick(): Int {
+            val fresh = hidden.filter { it !in seen }
+            val pool = if (fresh.isNotEmpty()) fresh else hidden
+            return pool[rnd.nextInt(pool.size)]
+        }
+
+        val pick: Int
+        if (g.first < 0) {
+            val bySymbol = HashMap<Int, MutableList<Int>>()
+            for ((pos, sym) in seen) bySymbol.getOrPut(sym) { ArrayList() }.add(pos)
+            val pair = bySymbol.values.firstOrNull { it.size >= 2 }
+            pick = if (pair != null && rnd.nextDouble() < skill) pair[0] else randomPick()
+        } else {
+            val sym = g.symbol[g.first]
+            val other = seen.entries.firstOrNull { it.value == sym && it.key != g.first }?.key
+            pick = if (other != null && rnd.nextDouble() < skill) other else randomPick()
+        }
+        hostFlip(1, pick)
+    }
+
+    // ---------- network ----------
+
+    /** Host: start a game for however many phones are connected, or re-sync the guests. */
+    private fun syncHost() {
+        if (Link.playerCount < 2) {
+            refresh()
+            return
+        }
+        val g = game
+        if (g == null || g.n != Link.playerCount) newGame() else publish()
+    }
+
+    override fun onLink(host: Boolean) {
+        me = Link.myIndex
+        if (host) syncHost() else refresh()
+    }
+
+    override fun onRoster() {
+        me = Link.myIndex
+        if (Link.isHost) syncHost() else refresh()
+    }
+
+    override fun onMessage(m: IntArray, from: Int) {
         when (m[0]) {
-            T_MEM_STATE -> if (me == 1 && linked && m.size >= MEM_HEADER + MEM_CARDS) {
+            T_MEM_STATE -> if (!Link.isHost && Link.connected && m.size >= MEM_HEADER + MEM_CARDS) {
                 mv = MemView(m)
                 refresh()
             }
-            T_MEM_FLIP -> if (me == 0 && m.size >= 2) hostFlip(1, m[1])
-            T_MEM_AGAIN -> if (me == 0) newGame()
+            T_MEM_FLIP -> if (Link.isHost && m.size >= 2 && from in 1 until MEM_MAX_PLAYERS) hostFlip(from, m[1])
+            T_MEM_AGAIN -> if (Link.isHost) newGame()
             T_PICK -> if (m.size >= 2 && m[1] != GAME_MEMORY) {
                 Link.detach(this)
                 startActivity(Intent(this, GameActivity::class.java))

@@ -13,3 +13,7 @@ const val T_ARM = 6         // host started file transfer: the guest should arm 
 // Game ids
 const val GAME_DUEL = 1
 const val GAME_MEMORY = 2
+
+const val T_HELLO = 7       // host -> guest: your player number, how many phones are playing
+
+const val MAX_PHONES = 4    // host + up to 3 guests (hotspot mode)
